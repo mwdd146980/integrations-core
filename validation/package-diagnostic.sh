@@ -6,7 +6,7 @@ export LC_ALL=C
 [[ $(uname -m) == x86_64 ]]
 case "$GITHUB_REF:${1:-}" in
     refs/heads/mwdd146980/openstack-package-diagnostic:) resolve_only=false ;;
-    refs/heads/mwdd146980/openstack-devstack-pgdg:--resolve-only) resolve_only=true ;;
+    refs/heads/mwdd146980/openstack-devstack-diagnostics:--resolve-only) resolve_only=true ;;
     *) exit 1 ;;
 esac
 source /etc/os-release

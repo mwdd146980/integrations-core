@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 umask 077
+trap 'code=$?; printf "EVIDENCE Seeder stopped at seed.sh:%s (exit %s).\n" "$LINENO" "$code"' ERR
 export PATH="/opt/stack/data/venv/bin:$PATH"
 cd /opt/stack/devstack
 source ./openrc admin admin

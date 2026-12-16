@@ -2,8 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $(uname -m) == x86_64 ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-validation || $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-pgdg ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-diagnostics && $(uname -m) == x86_64 ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble && $(ps -o comm= -p 1) == systemd && ! -e /opt/stack ]]
 (( $(nproc) == 4 ))
@@ -94,20 +93,12 @@ else
     code=$?
     if (( code == 124 || code == 137 )); then
         summary 'DevStack missed its 60-minute readiness gate.'
-    else
-        # Report package failure categories and trace locations, never the raw log or command arguments.
-        python3 "$LAB_SCRIPTS/apt-evidence.py" "$LAB_ROOT/private/stack.log" | tee -a "$GITHUB_STEP_SUMMARY"
-        LAB_LOG="$LAB_ROOT/private/stack.log" python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-import os
-import re
-from pathlib import Path
-
-log = Path(os.environ['LAB_LOG']).read_text(errors='replace')
-phases = re.findall(r'\+\s*([A-Za-z0-9./_-]+):(?:([A-Za-z_][A-Za-z0-9_-]*):)?([0-9]+)\s+', log)
-for path, function, line in phases[-8:]:
-    print(f'DevStack trace location: {Path(path).name}:{line} {function}')
-PY
     fi
+    # Only publish recognized error classes and locations from the pinned source tree.
+    {
+        python3 "$LAB_SCRIPTS/setup-evidence.py" "$LAB_ROOT/private/stack.log" /opt/stack/devstack
+        python3 "$LAB_SCRIPTS/apt-evidence.py" "$LAB_ROOT/private/stack.log"
+    } | tee -a "$GITHUB_STEP_SUMMARY"
     exit "$code"
 fi
 for component in devstack keystone glance nova neutron cinder placement; do

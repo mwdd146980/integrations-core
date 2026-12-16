@@ -1,8 +1,8 @@
-name: OpenStack live comparison with package gate
+name: OpenStack live comparison with setup diagnostics
 
 on:
   push:
-    branches: [mwdd146980/openstack-devstack-pgdg]
+    branches: [mwdd146980/openstack-devstack-diagnostics]
 
 permissions: {}
 

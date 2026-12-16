@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -226,4 +227,10 @@ def main() -> None:
 
 if __name__ == '__main__':
     os.umask(0o077)
-    main()
+    try:
+        main()
+    except Exception as error:
+        frames = [frame for frame in traceback.extract_tb(error.__traceback__) if frame.filename == __file__]
+        site = f'compare.py:{frames[-1].lineno}' if frames else 'comparison'
+        print(f'{site} stopped with {type(error).__name__}; raw error kept on the runner.', flush=True)
+        raise
