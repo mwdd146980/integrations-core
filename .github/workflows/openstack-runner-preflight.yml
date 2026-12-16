@@ -1,0 +1,56 @@
+name: OpenStack runner preflight
+
+on:
+  push:
+    branches: [mwdd146980/openstack-runner-preflight]
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.repository == 'mwdd146980/integrations-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check capacity and virtualization without installing anything
+        shell: bash
+        run: |
+          {
+            printf '### Runner capacity and virtualization\n\n```text\n'
+            uname -smr
+            awk -F= '$1 == "PRETTY_NAME" {print $2}' /etc/os-release
+            printf 'Online/usable logical CPUs: '
+            nproc
+            awk '/^(MemTotal|MemAvailable):/ {print}' /proc/meminfo
+            for limit in cpu.max memory.max; do
+              group=$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup)
+              if [[ -r /sys/fs/cgroup${group%/}/$limit ]]; then
+                printf 'Current cgroup %s: %s\n' "$limit" "$(<"/sys/fs/cgroup${group%/}/$limit")"
+              fi
+            done
+            df -PT -B1 / "$RUNNER_TEMP" /mnt
+            if sudo -n true; then
+              printf 'Passwordless sudo: available\n'
+            else
+              printf 'Passwordless sudo: unavailable\n'
+            fi
+            python3 - <<'PY'
+          import fcntl
+          import os
+
+          # Linux KVM UAPI: KVM_GET_API_VERSION and KVM_CREATE_VM.
+          for label, path in [('KVM', '/dev/kvm'), ('Cinder loop control', '/dev/loop-control')]:
+              print(f'{label} device present: {os.path.exists(path)}')
+          try:
+              fd = os.open('/dev/kvm', os.O_RDWR)
+              try:
+                  print(f'KVM API version: {fcntl.ioctl(fd, 0xAE00, 0)}')
+                  os.close(fcntl.ioctl(fd, 0xAE01, 0))
+                  print('KVM_CREATE_VM: passed as runner user (no guest booted)')
+              finally:
+                  os.close(fd)
+          except OSError as error:
+              print(f'KVM unavailable to runner user: {error.strerror}')
+          PY
+            printf '```\n'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
