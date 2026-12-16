@@ -2,7 +2,8 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-validation && $(uname -m) == x86_64 ]]
+[[ $(uname -m) == x86_64 ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-validation || $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-pgdg ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble && $(ps -o comm= -p 1) == systemd && ! -e /opt/stack ]]
 (( $(nproc) == 4 ))
@@ -33,8 +34,8 @@ summary 'Runner readiness passed: four CPUs, at least 12 GiB available RAM and 6
 read -r uplink host_ip < <(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; [r]=json.load(sys.stdin); print(r["dev"], r["prefsrc"])')
 [[ $uplink && $uplink != lo && $host_ip ]]
 for fw in iptables ip6tables; do
-    sudo -n "$fw" -I INPUT 1 -i "$uplink" -m conntrack --ctstate NEW -j DROP
-    sudo -n "$fw" -C INPUT -i "$uplink" -m conntrack --ctstate NEW -j DROP
+    sudo -n "$fw" -C INPUT -i "$uplink" -m conntrack --ctstate NEW -j DROP 2>/dev/null || \
+        sudo -n "$fw" -I INPUT 1 -i "$uplink" -m conntrack --ctstate NEW -j DROP
 done
 
 phase=runtimes
@@ -84,7 +85,7 @@ summary "Nova driver: libvirt/$virt. Only one CirrOS instance will be attempted.
     printf '%s\n' "LIBVIRT_TYPE=$virt" 'GIT_BASE=https://opendev.org' 'DOWNLOAD_DEFAULT_IMAGES=False' \
         'NEUTRON_CREATE_INITIAL_NETWORKS=False' 'PUBLIC_INTERFACE=' 'Q_ASSIGN_GATEWAY_TO_PUBLIC_BRIDGE=False' \
         'VOLUME_BACKING_FILE_SIZE=8G' 'API_WORKERS=2' 'SERVICE_TIMEOUT=150' \
-        'LOG_COLOR=False' 'VERBOSE=False' 'disable_service horizon tempest dstat'
+        'LOG_COLOR=False' 'VERBOSE=True' 'disable_service horizon tempest dstat'
     printf '\n%s\n' '[[post-config|$GLANCE_API_CONF]]' '[DEFAULT]' 'limit_param_default = 1'
 } >/opt/stack/devstack/local.conf
 if (cd /opt/stack/devstack && timeout --kill-after=30s 60m ./stack.sh) >"$LAB_ROOT/private/stack.log" 2>&1; then
@@ -94,16 +95,17 @@ else
     if (( code == 124 || code == 137 )); then
         summary 'DevStack missed its 60-minute readiness gate.'
     else
-        # Report phase markers only; DevStack traces can include generated credentials.
+        # Report package failure categories and trace locations, never the raw log or command arguments.
+        python3 "$LAB_SCRIPTS/apt-evidence.py" "$LAB_ROOT/private/stack.log" | tee -a "$GITHUB_STEP_SUMMARY"
         LAB_LOG="$LAB_ROOT/private/stack.log" python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
 import os
 import re
 from pathlib import Path
 
 log = Path(os.environ['LAB_LOG']).read_text(errors='replace')
-phases = re.findall(r'\+\s*([A-Za-z0-9./_-]+):([0-9]+)\s+([A-Za-z_][A-Za-z0-9_-]*)\b', log)
-for path, line, action in phases[-8:]:
-    print(f'DevStack trace location: {Path(path).name}:{line} {action}')
+phases = re.findall(r'\+\s*([A-Za-z0-9./_-]+):(?:([A-Za-z_][A-Za-z0-9_-]*):)?([0-9]+)\s+', log)
+for path, function, line in phases[-8:]:
+    print(f'DevStack trace location: {Path(path).name}:{line} {function}')
 PY
     fi
     exit "$code"

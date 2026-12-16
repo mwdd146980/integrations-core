@@ -1,0 +1,30 @@
+name: OpenStack live comparison with package gate
+
+on:
+  push:
+    branches: [mwdd146980/openstack-devstack-pgdg]
+
+permissions: {}
+
+jobs:
+  compare:
+    if: github.repository == 'mwdd146980/integrations-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - name: Restore signed PostgreSQL source and require all prerequisites to resolve
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/gated-lab-source"
+          git -C "$RUNNER_TEMP/gated-lab-source" fetch --no-tags --depth 1 https://github.com/mwdd146980/integrations-core.git "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/gated-lab-source" checkout -q --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/gated-lab-source"
+          bash validation/restore-postgresql-source.sh
+          bash validation/package-diagnostic.sh --resolve-only
+      - name: Run the bounded synthetic comparison only after the package gate passes
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          cd "$RUNNER_TEMP/gated-lab-source"
+          bash validation/live.sh
