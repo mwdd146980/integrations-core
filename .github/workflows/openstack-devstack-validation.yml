@@ -1,0 +1,23 @@
+name: OpenStack live comparison
+
+on:
+  push:
+    branches: [mwdd146980/openstack-devstack-validation]
+
+permissions: {}
+
+jobs:
+  compare:
+    if: github.repository == 'mwdd146980/integrations-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - name: Run the bounded, synthetic OpenStack comparison
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/lab-source"
+          git -C "$RUNNER_TEMP/lab-source" fetch --no-tags --depth 1 https://github.com/mwdd146980/integrations-core.git "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/lab-source" checkout -q --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/lab-source"
+          bash validation/live.sh
