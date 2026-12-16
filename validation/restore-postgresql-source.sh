@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-mysql && $(uname -m) == x86_64 ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-agent && $(uname -m) == x86_64 ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble ]]
 

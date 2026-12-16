@@ -9,6 +9,20 @@ set -u
 [[ $OS_AUTH_URL == http://127.0.0.1/identity* && $OS_REGION_NAME == RegionOne ]]
 cd "$LAB_ROOT/private"
 osc() { timeout 30s openstack "$@"; }
+wait_available() {
+    local label=$1 deadline=$((SECONDS+90)) status
+    shift
+    while (( SECONDS < deadline )); do
+        status=$(timeout 5s openstack "$@" -f value -c status) || return 1
+        case $status in
+            available) return 0 ;;
+            error*) printf 'EVIDENCE Cinder %s entered an error state.\n' "$label"; return 1 ;;
+        esac
+        sleep 3
+    done
+    printf 'EVIDENCE Cinder %s did not become available within 90 seconds.\n' "$label"
+    return 1
+}
 osc token issue -f value -c expires >/dev/null
 osc service list -f json > services.json
 python3 - <<'PY'
@@ -53,16 +67,12 @@ if network_id=$(osc network create ai7557-private -f value -c id) && \
 else
     printf '%s\n' 'EVIDENCE Neutron network/subnet seed incomplete.'
 fi
-if volume_id=$(timeout 100s openstack volume create --size 1 --wait ai7557-volume -f value -c id) && \
-   [[ $(osc volume show "$volume_id" -f value -c status) == available ]]; then
+if volume_id=$(osc volume create --size 1 ai7557-volume -f value -c id) && \
+   wait_available volume volume show "$volume_id"; then
     volume=$volume_id
-    if snapshot_id=$(osc volume snapshot create --volume "$volume" ai7557-snapshot -f value -c id); then
-        for (( remaining=45; remaining>0; remaining-=3 )); do
-            status=$(timeout 5s openstack volume snapshot show "$snapshot_id" -f value -c status) || break
-            if [[ $status == available ]]; then snapshot=$snapshot_id; break; fi
-            if [[ $status == error* ]]; then break; fi
-            sleep 3
-        done
+    if snapshot_id=$(osc volume snapshot create --volume "$volume" ai7557-snapshot -f value -c id) && \
+       wait_available snapshot volume snapshot show "$snapshot_id"; then
+        snapshot=$snapshot_id
     fi
 fi
 printf 'EVIDENCE Cinder available seed volume=%s snapshot=%s\n' "${volume:+yes}" "${snapshot:+yes}"

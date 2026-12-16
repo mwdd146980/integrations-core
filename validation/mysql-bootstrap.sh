@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-mysql ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-agent ]]
 cd "$LAB_ROOT/private"
 
 # The published runner image installs MySQL with a preset root password.

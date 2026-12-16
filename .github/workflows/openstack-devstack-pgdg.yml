@@ -1,8 +1,8 @@
-name: OpenStack live comparison with MySQL bootstrap
+name: OpenStack live comparison with Agent smoke gate
 
 on:
   push:
-    branches: [mwdd146980/openstack-devstack-mysql]
+    branches: [mwdd146980/openstack-devstack-agent]
 
 permissions: {}
 

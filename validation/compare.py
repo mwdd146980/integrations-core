@@ -1,7 +1,9 @@
 import http.client
 import json
 import os
+import re
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -99,8 +101,22 @@ def difference(left: dict, right: dict) -> dict:
             'changed_values': dict(Counter(k[0] for k in sorted(common) if left[k] != right[k]))}
 
 
+def agent_result(output: str) -> dict:
+    # One-shot INFO logging may share the stream with the JSON payload.
+    for candidate in re.finditer(r'(?m)^\[\s*\{', output):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(output, candidate.start())
+            [result] = value
+        except (ValueError, TypeError):
+            continue
+        if isinstance(result, dict) and 'aggregator' in result:
+            return result
+    raise ValueError('No Agent check JSON payload')
+
+
 def run_case(root: Path, data: dict, name: str, kind: str, *, direct: bool = False, versioned: bool = False,
-             limit: int | None = None, timeout: int = 15, proxy: str | None = None) -> tuple[dict, dict]:
+             limit: int | None = None, timeout: int = 15, proxy: str | None = None,
+             offline: bool = False) -> tuple[dict, dict]:
     folder = root / name
     check_dir = folder / 'conf.d/openstack_controller.d'
     check_dir.mkdir(parents=True, mode=0o700)
@@ -113,7 +129,8 @@ def run_case(root: Path, data: dict, name: str, kind: str, *, direct: bool = Fal
                 'components': dict.fromkeys(('load-balancer', 'bare-metal', 'heat', 'swift'), False)}
     if limit is not None:
         instance['paginated_limit'] = limit
-    mounts = ['--volume', f'{folder}:/lab-case']
+    ipc = Path(os.environ['LAB_ROOT']) / 'private/ipc'
+    mounts = ['--volume', f'{folder}:/lab-case', '--volume', f'{ipc}:/lab-ipc:ro']
     if direct:
         instance.update(keystone_server_url=endpoint, username=data['username'], password=data['password'],
                         domain_id=data['domain_id'])
@@ -130,28 +147,37 @@ def run_case(root: Path, data: dict, name: str, kind: str, *, direct: bool = Fal
     if proxy:
         instance['components'].update(dict.fromkeys(('compute', 'block-storage', 'network', 'image'), False))
     conf = {'hostname': 'ai7557-lab', 'confd_path': '/lab-case/conf.d', 'run_path': '/lab-case/run',
-            'log_file': '/lab-case/agent.log', 'log_level': 'INFO', 'log_to_console': False,
+            'auth_token_file_path': '/lab-ipc/auth_token', 'ipc_cert_file_path': '/lab-ipc/ipc_cert.pem',
             'dd_url': 'http://127.0.0.1:9', 'remote_configuration': {'enabled': False},
             'inventories_enabled': False, 'telemetry': {'enabled': False}}
     (folder / 'datadog.yaml').write_text(json.dumps(conf) + '\n')
     (check_dir / 'conf.yaml').write_text(json.dumps({'init_config': {}, 'instances': [instance]}) + '\n')
     start = time.monotonic()
-    output = folder / 'metrics.json'
-    with output.open('w') as stdout, (folder / 'stderr.txt').open('w') as stderr:
-        proc = subprocess.run(['timeout', '--kill-after=5s', '80s', 'docker', 'run', '--rm', '--network', 'host',
+    stdout_path, stderr_path = folder / 'stdout.txt', folder / 'stderr.txt'
+    with stdout_path.open('w') as stdout, stderr_path.open('w') as stderr:
+        proc = subprocess.run(['timeout', '--kill-after=5s', '80s', 'docker', 'run', '--rm',
+            '--network', 'none' if offline else 'host', '--env', 'DD_LOG_LEVEL=INFO',
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', f'{os.getuid()}:{os.getgid()}',
             *mounts, '--entrypoint', '/opt/datadog-agent/bin/agent/agent', f'ai7557-agent:{kind}',
-            '-c', '/lab-case', 'check', 'openstack_controller', '--json'], stdout=stdout, stderr=stderr)
+            '-c', '/lab-case/datadog.yaml', 'check', 'openstack_controller', '--json'], stdout=stdout, stderr=stderr)
     details = {'case': name, 'seconds': round(time.monotonic() - start, 2), 'exit': proc.returncode}
-    log = (folder / 'agent.log').read_text(errors='replace') if (folder / 'agent.log').exists() else ''
+    stdout_text = stdout_path.read_text(errors='replace')
+    log = stdout_text + '\n' + stderr_path.read_text(errors='replace')
+    lower_log = log.lower()
     details.update(agent_authorized='User successfully authorized' in log,
         agent_project_authorized='User successfully authorized (project scope)' in log,
-        agent_read_timeout='read timed out' in log.lower())
+        agent_read_timeout='read timed out' in lower_log)
     try:
-        [result] = json.loads(output.read_text())
+        result = agent_result(stdout_text)
         report, series = evidence(result, data, endpoint)
+        report['valid_agent_json'] = True
     except (TypeError, ValueError, KeyError):
-        report, series = {'valid_agent_json': False}, {}
+        categories = {'auth token': 'IPC token initialization', 'ipc cert': 'IPC certificate initialization',
+                      'permission denied': 'permission error', 'unable to load the check': 'check loading error',
+                      'no valid check': 'no check instance', 'python initialization': 'Python initialization'}
+        report = {'valid_agent_json': False, 'diagnostic_categories': sorted({label for text, label in categories.items()
+                                                                              if text in lower_log})}
+        series = {}
     report.update(details)
     print(json.dumps(report), flush=True)
     return report, series
@@ -202,6 +228,17 @@ def timeout_controls(root: Path, data: dict) -> bool:
 
 def main() -> None:
     root = Path(os.environ['LAB_ROOT']) / 'private'
+    if sys.argv[1:] == ['--smoke']:
+        smoke = root / 'smoke'
+        smoke.mkdir(mode=0o700)
+        fake = {'auth_url': 'http://127.0.0.1:9/identity', 'username': 'offline', 'password': 'not-a-secret'}
+        for kind in ('sdk', 'rest'):
+            result, _ = run_case(smoke, fake, f'{kind}_offline', kind, offline=True)
+            if not result['valid_agent_json'] or 'controller' not in result['namespace_counts']:
+                print(f'Offline Agent check startup failed for {kind}; no DevStack startup.', flush=True)
+                raise SystemExit(1)
+        print('Both one-shot Agent checks loaded the integration and emitted its controller metric with networking disabled.', flush=True)
+        return
     data = json.loads((root / 'lab.json').read_text())
     pages = verify_cloud(data)
     sdk, sdk_series = run_case(root, data, 'sdk_file', 'sdk')

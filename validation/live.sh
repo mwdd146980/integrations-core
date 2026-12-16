@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-mysql && $(uname -m) == x86_64 ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-agent && $(uname -m) == x86_64 ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble && $(ps -o comm= -p 1) == systemd && ! -e /opt/stack ]]
 (( $(nproc) == 4 ))
@@ -49,6 +49,10 @@ else
     fi
     exit "$code"
 fi
+
+phase=agent-smoke
+bash "$LAB_SCRIPTS/agent-bootstrap.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+timeout --kill-after=10s 3m python3 "$LAB_SCRIPTS/compare.py" --smoke 2>"$LAB_ROOT/private/agent-smoke-errors.log" | tee -a "$GITHUB_STEP_SUMMARY"
 
 phase=mysql-auth
 bash "$LAB_SCRIPTS/mysql-bootstrap.sh" | tee -a "$GITHUB_STEP_SUMMARY"
