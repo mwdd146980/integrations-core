@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-diagnostics && $(uname -m) == x86_64 ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-mysql && $(uname -m) == x86_64 ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble && $(ps -o comm= -p 1) == systemd && ! -e /opt/stack ]]
 (( $(nproc) == 4 ))
@@ -50,6 +50,11 @@ else
     exit "$code"
 fi
 
+phase=mysql-auth
+bash "$LAB_SCRIPTS/mysql-bootstrap.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+db_password=$(<"$LAB_ROOT/private/database-password")
+[[ $db_password =~ ^[a-f0-9]{40}$ ]]
+
 phase=devstack
 pin=da2f4d73f5ad74fc8ecfbe15bd7e20f6b0982dbb
 summary "Starting DevStack $pin (up to 60 minutes for stack.sh); APIs use loopback."
@@ -78,7 +83,8 @@ fi
 summary "Nova driver: libvirt/$virt. Only one CirrOS instance will be attempted."
 {
     printf '[[local|localrc]]\nHOST_IP=%s\nSERVICE_HOST=127.0.0.1\n' "$host_ip"
-    for name in ADMIN_PASSWORD DATABASE_PASSWORD RABBIT_PASSWORD SERVICE_PASSWORD; do
+    printf 'DATABASE_PASSWORD=%s\n' "$db_password"
+    for name in ADMIN_PASSWORD RABBIT_PASSWORD SERVICE_PASSWORD; do
         printf '%s=%s\n' "$name" "$(openssl rand -hex 20)"
     done
     printf '%s\n' "LIBVIRT_TYPE=$virt" 'GIT_BASE=https://opendev.org' 'DOWNLOAD_DEFAULT_IMAGES=False' \

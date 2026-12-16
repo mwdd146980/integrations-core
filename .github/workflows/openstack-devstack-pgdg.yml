@@ -1,8 +1,8 @@
-name: OpenStack live comparison with setup diagnostics
+name: OpenStack live comparison with MySQL bootstrap
 
 on:
   push:
-    branches: [mwdd146980/openstack-devstack-diagnostics]
+    branches: [mwdd146980/openstack-devstack-mysql]
 
 permissions: {}
 
