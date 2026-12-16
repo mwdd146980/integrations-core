@@ -1,0 +1,23 @@
+name: OpenStack package diagnostic
+
+on:
+  push:
+    branches: [mwdd146980/openstack-package-diagnostic]
+
+permissions: {}
+
+jobs:
+  packages:
+    if: github.repository == 'mwdd146980/integrations-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check Apt repositories, resolution, and downloads without installing DevStack
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/package-source"
+          git -C "$RUNNER_TEMP/package-source" fetch --no-tags --depth 1 https://github.com/mwdd146980/integrations-core.git "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/package-source" checkout -q --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/package-source"
+          bash validation/package-diagnostic.sh
