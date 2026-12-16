@@ -95,8 +95,12 @@ def evidence(result: dict, data: dict, endpoint: str) -> tuple[dict, dict]:
 
 def difference(left: dict, right: dict) -> dict:
     common = left.keys() & right.keys()
+    missing = sorted(left.keys() - right.keys())
+    zero = {k for k in missing if left[k] and all(value == 0 for value in left[k])}
     return {'common_series': len(common),
-            'baseline_only': dict(Counter(k[0] for k in sorted(left.keys() - right.keys()))),
+            'baseline_only': dict(Counter(k[0] for k in missing)),
+            'baseline_only_zero': dict(Counter(k[0] for k in missing if k in zero)),
+            'baseline_only_nonzero_or_empty': dict(Counter(k[0] for k in missing if k not in zero)),
             'candidate_only': dict(Counter(k[0] for k in sorted(right.keys() - left.keys()))),
             'changed_values': dict(Counter(k[0] for k in sorted(common) if left[k] != right[k]))}
 
@@ -183,7 +187,11 @@ def run_case(root: Path, data: dict, name: str, kind: str, *, direct: bool = Fal
     return report, series
 
 
-def timeout_controls(root: Path, data: dict) -> bool:
+def delayed_case(root: Path, data: dict, name: str, configured_timeout: int) -> dict:
+    delay = 4
+    token_request_times = []
+    token_response_times = []
+
     class DelayProxy(BaseHTTPRequestHandler):
         def log_message(self, *_args: object) -> None:
             pass
@@ -192,8 +200,10 @@ def timeout_controls(root: Path, data: dict) -> bool:
             if not self.path.startswith('/identity'):
                 self.send_error(404)
                 return
-            if self.command == 'POST' and self.path == '/identity/v3/auth/tokens':
-                time.sleep(4)
+            token_request = self.command == 'POST' and self.path == '/identity/v3/auth/tokens'
+            if token_request:
+                token_request_times.append(time.monotonic())
+                time.sleep(delay)
             try:
                 with closing(http.client.HTTPConnection('127.0.0.1', 80, timeout=8)) as upstream:
                     body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
@@ -208,6 +218,8 @@ def timeout_controls(root: Path, data: dict) -> bool:
                     self.send_header('Content-Length', str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
+                    if token_request and response.status == 201:
+                        token_response_times.append(time.monotonic())
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 pass
 
@@ -218,12 +230,24 @@ def timeout_controls(root: Path, data: dict) -> bool:
         thread.start()
         try:
             proxy = f'http://127.0.0.1:{server.server_port}/identity'
-            print('Controlled timeout: loopback proxy adds four seconds to token POSTs; compare 1s and 12s settings.', flush=True)
-            short, _ = run_case(root, data, 'timeout_short', 'rest', timeout=1, proxy=proxy)
-            long, _ = run_case(root, data, 'timeout_long', 'rest', timeout=12, proxy=proxy)
-            return short['agent_read_timeout'] and not short['agent_authorized'] and long['agent_authorized']
+            result, _ = run_case(root, data, name, 'rest', timeout=configured_timeout, proxy=proxy)
+            checked_at = time.monotonic()
+            first_request = token_request_times[0] if token_request_times else None
+            evidence = {'timeout_control': name, 'configured_seconds': configured_timeout, 'delay_seconds': delay,
+                        'token_requests': len(token_request_times), 'token_response_delivered': len(token_response_times),
+                        'exited_before_delayed_token_release': first_request is not None and checked_at < first_request + delay,
+                        'seconds_after_first_token_request': round(checked_at - first_request, 2) if first_request is not None else None,
+                        'agent_authorized': result['agent_authorized']}
+            print(json.dumps(evidence), flush=True)
+            return evidence
         finally:
             server.shutdown()
+
+
+def timeout_observed(short: dict, long: dict) -> bool:
+    return (short['token_requests'] > 0 and short['exited_before_delayed_token_release']
+            and short['token_response_delivered'] == 0 and not short['agent_authorized']
+            and long['token_response_delivered'] > 0 and long['agent_authorized'])
 
 
 def main() -> None:
@@ -251,14 +275,19 @@ def main() -> None:
                               ('rest_to_direct', rest_series, direct_series),
                               ('rest_to_explicit_page_size', rest_series, explicit_series)]:
         print(json.dumps({'comparison': name, **difference(left, right)}), flush=True)
-    measured_timeout = timeout_controls(root, data)
+    short = delayed_case(root, data, 'timeout_short', 1)
+    long = delayed_case(root, data, 'timeout_long', 12)
+    measured_timeout = timeout_observed(short, long)
     core = (all(report.get('agent_authorized') and report['exit'] == 0 for report in (sdk, rest, versioned, direct))
-            and all(sdk.get('seeded', {}).get(service) == rest.get('seeded', {}).get(service) == [count, count]
+            and all(sdk.get('seeded', {}).get(service) == rest.get('seeded', {}).get(service)
+                    == versioned.get('seeded', {}).get(service) == [count, count]
                     for service, count in [('images', 2), ('network', 1), ('server', 1), ('volume', 1), ('snapshot', 1)]))
     paginated = all(pages.values()) and explicit.get('seeded', {}).get('images') == [2, 2]
+    parity = not difference(sdk_series, rest_series)['baseline_only_nonzero_or_empty']
     print(json.dumps({'all_core_seeded_metrics_seen': core, 'real_glance_paging_verified': paginated,
-                      'controlled_timeout_verified': measured_timeout}), flush=True)
-    if not (core and paginated and measured_timeout):
+                      'same_sdk_rest_service_checks': sdk.get('service_checks') == rest.get('service_checks'),
+                      'no_nonzero_sdk_only_series': parity, 'controlled_timeout_verified': measured_timeout}), flush=True)
+    if not (core and paginated and measured_timeout and parity):
         raise SystemExit(1)
 
 

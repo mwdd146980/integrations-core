@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-agent ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-parity ]]
 private="$LAB_ROOT/private"
 ipc="$private/ipc"
 name="ai7557-offline-agent-$GITHUB_RUN_ID"

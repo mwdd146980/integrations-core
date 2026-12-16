@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == mwdd146980/integrations-core ]]
-[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-agent && $(uname -m) == x86_64 ]]
+[[ $GITHUB_REF == refs/heads/mwdd146980/openstack-devstack-parity && $(uname -m) == x86_64 ]]
 source /etc/os-release
 [[ $VERSION_CODENAME == noble && $(ps -o comm= -p 1) == systemd && ! -e /opt/stack ]]
 (( $(nproc) == 4 ))

@@ -1,8 +1,8 @@
-name: OpenStack live comparison with Agent smoke gate
+name: OpenStack live parity and timeout evidence
 
 on:
   push:
-    branches: [mwdd146980/openstack-devstack-agent]
+    branches: [mwdd146980/openstack-devstack-parity]
 
 permissions: {}
 
